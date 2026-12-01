@@ -9,6 +9,7 @@ import { buildUser, buildTrip } from '../../../tests/helpers/factories';
 import { addListener } from '../../api/websocket';
 import { TranslationProvider } from '../../i18n/TranslationContext';
 import { useAuthStore } from '../../store/authStore';
+import { deleteCurrentUserDb, offlineDb, reopenForUser } from '../../db/offlineDb';
 import { useDashboard } from './useDashboard';
 import type { DashboardTrip } from './dashboardModel';
 
@@ -87,6 +88,61 @@ describe('useDashboard', () => {
     expect(result.current.loadError).toBe(false);
     await waitFor(() => expect(result.current.stats?.totalTrips).toBe(2));
     await waitFor(() => expect(result.current.upcoming).toHaveLength(1));
+  });
+
+  it('shows current trips while the archive is still loading', async () => {
+    let releaseArchive!: () => void;
+    const archivePending = new Promise<void>(resolve => { releaseArchive = resolve; });
+    const archiveStarted = vi.fn();
+    server.use(http.get('/api/trips', async ({ request }) => {
+      if (new URL(request.url).searchParams.get('archived') !== '1') {
+        return HttpResponse.json({ trips: [TOKYO] });
+      }
+      archiveStarted();
+      await archivePending;
+      return HttpResponse.json({ trips: [ROME] });
+    }));
+
+    const { result } = renderHook(() => useDashboard(), { wrapper });
+    try {
+      await waitFor(() => expect(archiveStarted).toHaveBeenCalledOnce());
+      await waitFor(() => {
+        expect(result.current.isLoading).toBe(false);
+        expect(result.current.spotlight?.id).toBe(TOKYO.id);
+      });
+      act(() => result.current.setTripFilter('archive'));
+      expect(result.current.isLoading).toBe(true);
+    } finally {
+      releaseArchive();
+    }
+    await waitFor(() => expect(result.current.gridTrips.map(trip => trip.id)).toEqual([ROME.id]));
+    expect(result.current.isLoading).toBe(false);
+  });
+
+  it('shows the signed-in mobile user’s cached trips and then applies the server list', async () => {
+    const user = buildUser({ id: 901 });
+    seedStore(useAuthStore, { isAuthenticated: true, user });
+    await reopenForUser(user.id);
+    await offlineDb.trips.put(TOKYO);
+    let releaseTrips!: () => void;
+    const tripsPending = new Promise<void>(resolve => { releaseTrips = resolve; });
+    server.use(http.get('/api/trips', async ({ request }) => {
+      if (new URL(request.url).searchParams.has('archived')) return HttpResponse.json({ trips: [] });
+      await tripsPending;
+      return HttpResponse.json({ trips: [{ ...TOKYO, title: 'Updated Tokyo' }] });
+    }));
+
+    const { result, unmount } = renderHook(() => useDashboard({ showCachedTrips: true }), { wrapper });
+    try {
+      await waitFor(() => expect(result.current.spotlight?.title).toBe(TOKYO.title));
+      expect(result.current.isLoading).toBe(false);
+      releaseTrips();
+      await waitFor(() => expect(result.current.spotlight?.title).toBe('Updated Tokyo'));
+    } finally {
+      releaseTrips();
+      unmount();
+      await deleteCurrentUserDb();
+    }
   });
 
   it('FE-HOOK-DASH-002: the planned filter drops finished trips, completed keeps only them', async () => {

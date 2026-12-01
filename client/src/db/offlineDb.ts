@@ -448,6 +448,12 @@ export async function reopenForUser(userId: number | string): Promise<void> {
   await switchTo(userDbName(userId));
 }
 
+/** Trips already on this device for the signed-in user. */
+export async function cachedTripsForUser(userId: number): Promise<Trip[]> {
+  if (_db.name !== userDbName(userId)) return [];
+  return _db.trips.toArray();
+}
+
 /** Point the offline DB at the anonymous database (call on logout). */
 export async function reopenAnonymous(): Promise<void> {
   await switchTo(ANON_DB_NAME);

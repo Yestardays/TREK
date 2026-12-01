@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
 import { tripsApi, authApi, reservationsApi } from '../../api/client'
 import { tripRepo } from '../../repo/tripRepo'
+import { cachedTripsForUser } from '../../db/offlineDb'
 import { isEffectivelyOffline } from '../../sync/networkMode'
 import { useServerPing } from '../../sync/useServerPing'
 import { useAuthStore } from '../../store/authStore'
@@ -28,10 +29,12 @@ import {
  * DashboardPage component is a pure wiring container that renders what this
  * returns. Behaviour is identical to the previous in-component logic.
  */
-export function useDashboard() {
+export function useDashboard({ showCachedTrips = false } = {}) {
   const [trips, setTrips] = useState<DashboardTrip[]>([])
   const [archivedTrips, setArchivedTrips] = useState<DashboardTrip[]>([])
   const [isLoading, setIsLoading] = useState<boolean>(true)
+  const [showingCachedTrips, setShowingCachedTrips] = useState(false)
+  const [isArchiveLoading, setIsArchiveLoading] = useState(true)
   const [showForm, setShowForm] = useState<boolean>(false)
   const [editingTrip, setEditingTrip] = useState<DashboardTrip | null>(null)
   const [viewMode, setViewMode] = useState<'grid' | 'list'>(() => (localStorage.getItem('trek_dashboard_view') as 'grid' | 'list') || 'grid')
@@ -40,16 +43,18 @@ export function useDashboard() {
   const [tripFilter, setTripFilter] = useState<'planned' | 'archive' | 'completed'>('planned')
   const [allSubOpen, setAllSubOpen] = useState<boolean>(false)
   const [loadError, setLoadError] = useState<boolean>(false)
+  const [archiveError, setArchiveError] = useState(false)
 
   const [stats, setStats] = useState<TravelStats | null>(null)
   const [upcoming, setUpcoming] = useState<UpcomingReservation[]>([])
   const [heroBundle, setHeroBundle] = useState<HeroBundle | null>(null)
+  const tripLoad = useRef(0)
 
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
   const toast = useToast()
   const { t, locale } = useTranslation()
-  const { demoMode, authCheckFailed, loadUser } = useAuthStore()
+  const { demoMode, authCheckFailed, loadUser, user, isAuthenticated } = useAuthStore()
 
   const toggleViewMode = () => {
     setViewMode(prev => {
@@ -66,7 +71,7 @@ export function useDashboard() {
     }
   }, [searchParams])
 
-  useEffect(() => { void loadTrips() }, [])
+  useEffect(() => { void loadTrips(showCachedTrips) }, [user?.id, isAuthenticated, showCachedTrips])
 
   // Travel stats + upcoming reservations power the atlas row and the sidebar.
   // Both are best-effort: a failure just leaves that section empty. Every trip
@@ -79,19 +84,54 @@ export function useDashboard() {
 
   useEffect(() => { loadSideData() }, [])
 
-  const loadTrips = async () => {
-    setIsLoading(true)
-    try {
-      const { trips, archivedTrips } = await tripRepo.list()
-      setTrips(sortTrips(trips))
-      setArchivedTrips(sortTrips(archivedTrips))
-      setLoadError(false)
-    } catch {
-      setLoadError(true)
-      toast.error(t('dashboard.toast.loadError'))
-    } finally {
-      setIsLoading(false)
+  const loadTrips = async (readCache = false) => {
+    const request = ++tripLoad.current
+    const { user, isAuthenticated } = useAuthStore.getState()
+    const isCurrent = () => {
+      const current = useAuthStore.getState()
+      return request === tripLoad.current && user?.id === current.user?.id && isAuthenticated === current.isAuthenticated
     }
+    setIsLoading(true)
+    setShowingCachedTrips(false)
+    setIsArchiveLoading(true)
+    let activeFinished = false
+    let cachedSnapshot: DashboardTrip[] | undefined
+    if (readCache && user && isAuthenticated) {
+      void cachedTripsForUser(user.id).then(cached => {
+        if (activeFinished || !isCurrent()) return
+        const active = cached.filter(trip => !trip.is_archived)
+        if (active.length === 0) return
+        const snapshot = sortTrips(active)
+        cachedSnapshot = snapshot
+        setTrips(current => current === trips ? snapshot : current)
+        setShowingCachedTrips(true)
+      }).catch(() => {})
+    }
+    const loadActiveTrips = async () => {
+      try {
+        const list = await tripRepo.listByArchive(false)
+        if (!isCurrent()) return
+        // Keep edits made while an older list was in flight.
+        setTrips(current => current === trips || current === cachedSnapshot ? sortTrips(list) : current)
+        setLoadError(false)
+      } catch {
+        if (!isCurrent()) return
+        setLoadError(true)
+        toast.error(t('dashboard.toast.loadError'))
+      } finally {
+        activeFinished = true
+        if (isCurrent()) setIsLoading(false)
+      }
+    }
+    await Promise.all([
+      loadActiveTrips(),
+      tripRepo.listByArchive(true).then(list => {
+        if (!isCurrent()) return
+        setArchivedTrips(current => current === archivedTrips ? sortTrips(list) : current)
+        setArchiveError(false)
+      }).catch(() => { if (isCurrent()) setArchiveError(true) })
+        .finally(() => { if (isCurrent()) setIsArchiveLoading(false) }),
+    ])
   }
 
   // A trip created, copied or deleted by this user elsewhere (another tab, an MCP
@@ -132,12 +172,13 @@ export function useDashboard() {
   // real buddies and place thumbnails instead of placeholders.
   useEffect(() => {
     if (!spotlight) { setHeroBundle(null); return }
+    if (isLoading) return
     let cancelled = false
     tripsApi.bundle(spotlight.id)
       .then((b: HeroBundle) => { if (!cancelled) setHeroBundle({ members: b.members || [], places: b.places || [] }) })
       .catch(() => { if (!cancelled) setHeroBundle(null) })
     return () => { cancelled = true }
-  }, [spotlight?.id])
+  }, [spotlight?.id, isLoading])
 
   const handleCreate = async (tripData: TripCreateRequest) => {
     try {
@@ -229,6 +270,7 @@ export function useDashboard() {
 
   // While a search runs it spans every trip, archived ones included (#2190).
   const search = useTripSearch(trips, archivedTrips, locale)
+  const usesArchive = search.active || tripFilter === 'archive'
   const gridTrips = search.active ? search.results
     : tripFilter === 'archive' ? archivedTrips
     : tripFilter === 'completed' ? rest.filter(t => getTripStatus(t) === 'past')
@@ -238,8 +280,9 @@ export function useDashboard() {
     // cross-cutting
     demoMode, locale, t, navigate,
     // data + derived
-    spotlight, heroBundle, stats, upcoming, gridTrips, isLoading,
-    loadError: loadError || authCheckFailed, retryLoad,
+    spotlight, heroBundle, stats, upcoming, gridTrips,
+    isLoading: (isLoading && !showingCachedTrips) || (usesArchive && isArchiveLoading),
+    loadError: loadError || authCheckFailed || (usesArchive && archiveError), retryLoad,
     // Pull-to-refresh on mobile: the same quiet read, no loading state.
     refreshQuietly,
     // ui state

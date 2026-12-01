@@ -13,6 +13,7 @@ import { ToastContainer } from './components/shared/Toast'
 import SaveToCollectionModal from './components/Collections/SaveToCollectionModal'
 import MSaveToCollectionSheet from './components/Collections/MSaveToCollectionSheet'
 import { useSaveToCollectionStore } from './store/saveToCollectionStore'
+import { useHelpStore } from './store/helpStore'
 import BackgroundTasksWidget from './components/BackgroundTasks/BackgroundTasksWidget'
 import MobileShell from './mobile/MobileShell'
 import MRouteFallback from './mobile/components/MRouteFallback'
@@ -43,7 +44,6 @@ import MPushPrompt from './mobile/components/MPushPrompt'
 import NativeWidgetsSync from './components/Layout/NativeWidgetsSync'
 import NativeQuickActionsSync from './components/Layout/NativeQuickActionsSync'
 import { SystemNoticeHost } from './components/SystemNotices/SystemNoticeHost.js'
-import HelpPanel from './components/Help/HelpPanel'
 // Notice action registrations (side-effect imports):
 import './pages/Trips/noticeActions.js'
 import { managedRoutes } from './managed'
@@ -79,6 +79,16 @@ const TourSaveToCollectionHost = lazyWithRetry(() => import('./components/Tours/
 // The desktop assistant window: its own chunk, and nothing at all until a connection is set up.
 const AssistantHost = lazyWithRetry(() => import('./components/Assistant/AssistantHost'))
 const MAssistantHomeScreen = lazyWithRetry(() => import('./mobile/screens/assistant/MAssistantHomeScreen'))
+const HelpPanel = lazyWithRetry(() => import('./components/Help/HelpPanel'))
+
+function HelpPanelHost() {
+  const open = useHelpStore(s => s.open)
+  const [opened, setOpened] = useState(false)
+  // Keep the loaded panel mounted so it can finish its closing animation.
+  useEffect(() => { if (open) setOpened(true) }, [open])
+  if (!open && !opened) return null
+  return <Suspense fallback={null}><HelpPanel /></Suspense>
+}
 
 // The ten phone screens are chunks of their own, alongside the desktop pages
 // rather than inside them. Each page used to import its M screen statically and
@@ -320,12 +330,17 @@ function RouteFallback() {
 }
 
 export default function App() {
-  const { loadUser, isAuthenticated, demoMode, setManaged, setDemoMode, setDevMode, setIsPrerelease, setAppVersion, setHasMapsKey, setHasAmapKey, setPlacesProvider, setServerTimezone, setAppRequireMfa, setTripRemindersEnabled, setPlacesPhotosEnabled, setPlacesAutocompleteEnabled, setPlacesDetailsEnabled, setPlacesEnrichEnabled, setPlaceShadowEnabled } = useAuthStore()
-  const { loadSettings } = useSettingsStore()
-  const { loadAddons } = useAddonStore()
-  const { loadPlugins } = usePluginStore()
+  const isAuthenticated = useAuthStore(s => s.isAuthenticated)
+  const demoMode = useAuthStore(s => s.demoMode)
+  const settings = useSettingsStore(s => s.settings)
 
   useEffect(() => {
+    const {
+      loadUser, setManaged, setDemoMode, setDevMode, setIsPrerelease, setAppVersion,
+      setHasMapsKey, setHasAmapKey, setPlacesProvider, setServerTimezone, setAppRequireMfa,
+      setTripRemindersEnabled, setPlacesPhotosEnabled, setPlacesAutocompleteEnabled,
+      setPlacesDetailsEnabled, setPlacesEnrichEnabled, setPlaceShadowEnabled,
+    } = useAuthStore.getState()
     if (!location.pathname.startsWith('/shared/') && !location.pathname.startsWith('/public/') && !location.pathname.startsWith('/login')) {
       // If the persist snapshot already has an authenticated user, validate
       // silently so the PWA shell renders immediately without a spinner.
@@ -381,17 +396,15 @@ export default function App() {
     }
   }, [])
 
-  const { settings } = useSettingsStore()
-
   useInAppNotificationListener()
   useRoadtripPreferencesSync()
   useTripAddonsSync()
 
   useEffect(() => {
     if (isAuthenticated) {
-      loadSettings()
-      loadAddons()
-      loadPlugins()
+      void useSettingsStore.getState().loadSettings()
+      void useAddonStore.getState().loadAddons()
+      void usePluginStore.getState().loadPlugins()
     }
   }, [isAuthenticated])
 
@@ -452,7 +465,7 @@ export default function App() {
   return (
     <TranslationProvider>
       {!hideAuthedWidgets && <ErrorBoundary boundaryId="widget:system-notice" fallback={null}><SystemNoticeHost /></ErrorBoundary>}
-      {!hideAuthedWidgets && <ErrorBoundary boundaryId="widget:help-panel" fallback={null}><HelpPanel /></ErrorBoundary>}
+      {!hideAuthedWidgets && <ErrorBoundary boundaryId="widget:help-panel" fallback={null}><HelpPanelHost /></ErrorBoundary>}
       <ErrorBoundary boundaryId="widget:toast" fallback={null}><ToastContainer /></ErrorBoundary>
       {!hideAuthedWidgets && <ErrorBoundary boundaryId="widget:background-tasks" fallback={null}><BackgroundTasksWidget /></ErrorBoundary>}
       {!hideAuthedWidgets && (isPhone ? <MSaveToCollectionSheet /> : <SaveToCollectionModal />)}

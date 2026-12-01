@@ -52,17 +52,30 @@ function pickActive(trips: Trip[]): Trip | null {
   return ranked[0] ?? null
 }
 
+async function fetchTripList(archived: boolean): Promise<Trip[]> {
+  // Capture this account's table before the request in case the session changes.
+  const table = offlineDb.trips
+  const { trips } = await tripsApi.list(archived ? { archived: 1 } : undefined)
+  if (trips.length > 0 && table === offlineDb.trips) void table.bulkPut(trips).catch(() => {})
+  return trips
+}
+
 export const tripRepo = {
+  async listByArchive(archived: boolean): Promise<Trip[]> {
+    return onlineThenCache(
+      () => fetchTripList(archived),
+      async () => (await offlineDb.trips.toArray()).filter(trip => Boolean(trip.is_archived) === archived),
+    )
+  },
+
   async list(): Promise<{ trips: Trip[]; archivedTrips: Trip[] }> {
     return onlineThenCache(
       async () => {
-        const [active, archived] = await Promise.all([
-          tripsApi.list(),
-          tripsApi.list({ archived: 1 }),
+        const [trips, archivedTrips] = await Promise.all([
+          fetchTripList(false),
+          fetchTripList(true),
         ])
-        active.trips.forEach(t => upsertTrip(t))
-        archived.trips.forEach(t => upsertTrip(t))
-        return { trips: active.trips, archivedTrips: archived.trips }
+        return { trips, archivedTrips }
       },
       async () => {
         const all = await offlineDb.trips.toArray()
