@@ -32,17 +32,17 @@ function renderTab(tab: string, plannerOverrides = {}) {
 }
 
 describe('MTripTabPanel', () => {
-  it('FE-MOB-TABPANEL-001: routes transports and hands both props down', () => {
+  it('FE-MOB-TABPANEL-001: routes transports and hands both props down', async () => {
     renderTab('transports')
-    const panel = screen.getByTestId('transports')
+    const panel = await screen.findByTestId('transports')
     expect(panel).toHaveAttribute('data-trip', '1')
     expect(panel).toHaveAttribute('data-tab', 'transports')
     expect(screen.queryByTestId('bookings')).not.toBeInTheDocument()
   })
 
-  it('FE-MOB-TABPANEL-002: routes buchungen to the bookings panel', () => {
+  it('FE-MOB-TABPANEL-002: routes buchungen to the bookings panel', async () => {
     renderTab('buchungen')
-    expect(screen.getByTestId('bookings')).toBeInTheDocument()
+    expect(await screen.findByTestId('bookings')).toBeInTheDocument()
   })
 
   it('FE-MOB-TABPANEL-003: routes finanzplan to the costs panel', () => {
@@ -55,9 +55,9 @@ describe('MTripTabPanel', () => {
     expect(screen.getByTestId('files')).toBeInTheDocument()
   })
 
-  it('FE-MOB-TABPANEL-005: routes collab to the collab panel', () => {
+  it('FE-MOB-TABPANEL-005: routes collab to the collab panel', async () => {
     renderTab('collab')
-    expect(screen.getByTestId('collab')).toBeInTheDocument()
+    expect(await screen.findByTestId('collab')).toBeInTheDocument()
   })
 
   it('FE-MOB-TABPANEL-006: routes listen to the lists panel', () => {

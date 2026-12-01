@@ -206,6 +206,7 @@ function DataforestBanner() {
 export default function AboutTab({ appVersion }: Props): React.ReactElement {
   const { t } = useTranslation();
   const managed = useAuthStore((s) => s.managed);
+  const sourceUrl = import.meta.env.VITE_TREK_SOURCE_URL;
 
   return (
     <Section title={t('settings.about')} icon={Info} badge={<StatusPill>v{appVersion}</StatusPill>}>
@@ -309,13 +310,10 @@ export default function AboutTab({ appVersion }: Props): React.ReactElement {
           a hosted instance shows it too. */}
       <DataforestBanner />
 
-      {/* What replaces the grids above. AGPL §13 asks for the source to be
-          offered prominently to whoever uses the software over a network, and a
-          customer of a hosted instance is exactly that reader. The support and
-          bug-report links go; this does not. */}
-      {managed && (
+      {/* A customized deployment can offer its corresponding source in either mode. */}
+      {(managed || sourceUrl) && (
         <LinkTile
-          href="https://github.com/liketrek/TREK"
+          href={sourceUrl || 'https://github.com/liketrek/TREK'}
           icon={<Github size={19} />}
           title={t('settings.about.sourceTitle')}
           hint={t('settings.about.sourceHint')}

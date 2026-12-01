@@ -2,15 +2,17 @@ import type { MTripTabPanelProps } from '../MTripShell'
 import { lazyWithRetry } from '../../../../utils/lazyWithRetry'
 import { LazyPanel } from '../../../../pages/tripPlanner/LazyPanel'
 import { TabScroller } from './tabChrome'
-import MTransportsTab from './MTransportsTab'
-import MBookingsTab from './MBookingsTab'
 import MCostsTab from './MCostsTab'
 import MFilesTab from './MFilesTab'
-import MCollabTab from './MCollabTab'
 import MListsTab from './MListsTab'
-import MRoadtripTab from '../roadtrip/MRoadtripTab'
-import MJourneyDetail from '../../journey/MJourneyDetail'
 import PluginFrame from '../../../../components/Plugins/PluginFrame'
+
+// Keep secondary screens off the plan's first-open path.
+const MTransportsTab = lazyWithRetry(() => import('./MTransportsTab'))
+const MBookingsTab = lazyWithRetry(() => import('./MBookingsTab'))
+const MCollabTab = lazyWithRetry(() => import('./MCollabTab'))
+const MRoadtripTab = lazyWithRetry(() => import('../roadtrip/MRoadtripTab'))
+const MJourneyDetail = lazyWithRetry(() => import('../../journey/MJourneyDetail'))
 
 // The desktop's tour editor, map stage included: loaded the first time a large screen opens the tab.
 const MTourWorkspace = lazyWithRetry(() => import('../tours/MTourWorkspace'))
@@ -51,22 +53,26 @@ export default function MTripTabPanel({ planner, shell, tab }: MTripTabPanelProp
   }
   switch (tab) {
     case 'transports':
-      return <MTransportsTab planner={planner} shell={shell} />
+      return <LazyPanel id="m-transports"><MTransportsTab planner={planner} shell={shell} /></LazyPanel>
     case 'buchungen':
-      return <MBookingsTab planner={planner} shell={shell} />
+      return <LazyPanel id="m-bookings"><MBookingsTab planner={planner} shell={shell} /></LazyPanel>
     case 'finanzplan':
       return <MCostsTab planner={planner} shell={shell} />
     case 'dateien':
       return <MFilesTab planner={planner} shell={shell} />
     case 'collab':
-      return <MCollabTab planner={planner} shell={shell} />
+      return <LazyPanel id="m-collab"><MCollabTab planner={planner} shell={shell} /></LazyPanel>
     case 'listen':
       return <MListsTab planner={planner} shell={shell} />
     // The only tab with two halves of its own: the chain, or the same map showing
     // the stage. Both are this one component, because they share a stage and the
     // switch between them must not lose it.
     case 'roadtrip':
-      return <MRoadtripTab planner={planner} shell={shell} tab={tab} />
+      return (
+        <LazyPanel id="m-roadtrip" overlay={shell.rtView === 'map'}>
+          <MRoadtripTab planner={planner} shell={shell} tab={tab} />
+        </LazyPanel>
+      )
     // Only ever reached on a large screen: the shell sends a phone back to the plan.
     case 'tour-planner':
       return (
@@ -79,7 +85,7 @@ export default function MTripTabPanel({ planner, shell, tab }: MTripTabPanelProp
     case 'journal':
       return planner.journalId == null ? null : (
         <div className="absolute inset-0 overflow-hidden [--m-safe-top:calc(var(--m-safe-t,env(safe-area-inset-top,0px))+62px)]">
-          <MJourneyDetail journeyId={planner.journalId} embedded />
+          <LazyPanel id="m-journal"><MJourneyDetail journeyId={planner.journalId} embedded /></LazyPanel>
         </div>
       )
     default:

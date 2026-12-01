@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '../../../tests/helpers/render';
 import { resetAllStores } from '../../../tests/helpers/store';
 import AboutTab from './AboutTab';
@@ -8,7 +8,16 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 
+afterEach(() => vi.unstubAllEnvs());
+
 describe('AboutTab', () => {
+  it('offers the configured source link in a self-hosted deployment', () => {
+    const sourceUrl = 'https://example.test/trek/source';
+    vi.stubEnv('VITE_TREK_SOURCE_URL', sourceUrl);
+    render(<AboutTab appVersion="5.2.2" />);
+    expect(document.querySelector(`a[href="${sourceUrl}"]`)).toBeVisible();
+  });
+
   it('FE-COMP-ABOUT-001: renders without crashing', () => {
     render(<AboutTab appVersion="2.9.10" />);
     expect(document.body).toBeInTheDocument();
