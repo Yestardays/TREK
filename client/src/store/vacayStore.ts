@@ -200,6 +200,7 @@ interface VacayState {
   selectedUserId: number | null
   holidays: HolidaysMap
   loading: boolean
+  loadedYear: number | null
   outgoingShares: VacayShareOutgoing[]
   incomingShares: VacayShareIncoming[]
   sharedCalendars: SharedVacayCalendar[]
@@ -219,6 +220,7 @@ interface VacayState {
   dissolve: () => Promise<void>
   /** Opens `preferred` when the plan has that year (a link from the assistant), else as before. */
   loadYears: (preferred?: number) => Promise<void>
+  loadCalendarYear: (year: number) => Promise<void>
   addYear: (year: number) => Promise<void>
   removeYear: (year: number) => Promise<void>
   loadEntries: (year?: number) => Promise<void>
@@ -241,6 +243,44 @@ interface VacayState {
   loadAll: (preferredYear?: number) => Promise<void>
 }
 
+function planState(data: VacayPlanResponse) {
+  return {
+    plan: data.plan,
+    users: data.users,
+    pendingInvites: data.pendingInvites,
+    incomingInvites: normalizeIncomingInvites(data.incomingInvites),
+    isOwner: data.isOwner,
+    isFused: data.isFused,
+  }
+}
+
+function chooseYear(years: number[], settings: VacayYearSettings, previous: VacayState, preferred?: number): number {
+  if (preferred !== undefined && years.includes(preferred)) return preferred
+  if (previous.years.length > 0 && years.includes(previous.selectedYear)) return previous.selectedYear
+  return defaultPeriodYear(years, settings)
+}
+
+async function readCalendarYear(year: number) {
+  const [entries, stats, shared] = await Promise.all([api.getEntries(year), api.getStats(year), api.getSharedCalendars(year)])
+  return {
+    entries: entries.entries,
+    companyHolidays: entries.companyHolidays,
+    stats: stats.stats,
+    sharedCalendars: shared.calendars,
+    loadedYear: year,
+  }
+}
+
+// A refresh can finish after the user has changed a day, a share, or the year.
+// In that case the more recent view takes precedence over the fetched snapshot.
+const calendarSnapshotKeys = [
+  'plan', 'selectedYear', 'yearSettings', 'years', 'entries', 'companyHolidays',
+  'stats', 'incomingShares', 'outgoingShares', 'sharedCalendars',
+] as const
+let accountVersion = 0
+let loadVersion = 0
+let yearLoadVersion = 0
+
 export const useVacayStore = create<VacayState>((set, get) => ({
   plan: null,
   users: [],
@@ -256,24 +296,21 @@ export const useVacayStore = create<VacayState>((set, get) => ({
   selectedUserId: null,
   holidays: {},
   loading: false,
+  loadedYear: null,
   outgoingShares: [],
   incomingShares: [],
   sharedCalendars: [],
   yearSettings: DEFAULT_YEAR_SETTINGS,
 
-  setSelectedYear: (year: number) => set({ selectedYear: year }),
+  setSelectedYear: (year: number) => {
+    if (year !== get().selectedYear) set({ selectedYear: year, loadedYear: null })
+  },
   setSelectedUserId: (id: number | null) => set({ selectedUserId: id }),
 
   loadPlan: async () => {
+    const account = accountVersion
     const data = await api.getPlan()
-    set({
-      plan: data.plan,
-      users: data.users,
-      pendingInvites: data.pendingInvites,
-      incomingInvites: normalizeIncomingInvites(data.incomingInvites),
-      isOwner: data.isOwner,
-      isFused: data.isFused,
-    })
+    if (account === accountVersion) set(planState(data))
   },
 
   updatePlan: async (updates: Partial<VacayPlan>) => {
@@ -318,18 +355,21 @@ export const useVacayStore = create<VacayState>((set, get) => ({
   },
 
   loadYears: async (preferred?: number) => {
+    const account = accountVersion
     const data = await api.getYears()
-    // Opening Vacay lands on the period we are in, not on whichever year sorts
-    // last. A reload (invite, live settings update) keeps the year the viewer is
-    // looking at as long as it still exists — only the first load picks one.
-    // A year asked for by a link wins when the plan has it.
-    const previous = get().selectedYear
-    const keepSelection = get().years.length > 0 && data.years.includes(previous)
-    const asked = preferred !== undefined && data.years.includes(preferred) ? preferred : null
-    set({
-      years: data.years,
-      selectedYear: asked ?? (keepSelection ? previous : defaultPeriodYear(data.years, get().yearSettings)),
-    })
+    if (account !== accountVersion) return
+    const current = get()
+    const selectedYear = chooseYear(data.years, current.yearSettings, current, preferred)
+    set({ years: data.years, selectedYear, loadedYear: selectedYear === current.selectedYear ? current.loadedYear : null })
+  },
+
+  loadCalendarYear: async (year: number) => {
+    const account = accountVersion
+    const request = ++yearLoadVersion
+    const calendar = await readCalendarYear(year)
+    if (account !== accountVersion || request !== yearLoadVersion || get().selectedYear !== year) return
+    set(calendar)
+    await get().loadHolidays(year)
   },
 
   addYear: async (year: number) => {
@@ -343,15 +383,17 @@ export const useVacayStore = create<VacayState>((set, get) => ({
     const updates: Partial<VacayState> = { years: data.years }
     if (get().selectedYear === year) {
       updates.selectedYear = defaultPeriodYear(data.years, get().yearSettings)
+      updates.loadedYear = null
     }
     set(updates)
     await get().loadStats()
   },
 
   loadEntries: async (year?: number) => {
+    const account = accountVersion
     const y = year || get().selectedYear
     const data = await api.getEntries(y)
-    set({ entries: data.entries, companyHolidays: data.companyHolidays })
+    if (account === accountVersion) set({ entries: data.entries, companyHolidays: data.companyHolidays })
   },
 
   toggleEntry: async (date: string, targetUserId?: number, fraction: 0.5 | 1 = 1, kind: 'vacation' | 'comp' = 'vacation') => {
@@ -401,9 +443,10 @@ export const useVacayStore = create<VacayState>((set, get) => ({
   },
 
   loadStats: async (year?: number) => {
+    const account = accountVersion
     const y = year || get().selectedYear
     const data = await api.getStats(y)
-    set({ stats: data.stats })
+    if (account === accountVersion) set({ stats: data.stats })
   },
 
   updateVacationDays: async (year: number, days: number, targetUserId?: number) => {
@@ -481,14 +524,16 @@ export const useVacayStore = create<VacayState>((set, get) => ({
   },
 
   loadShares: async () => {
+    const account = accountVersion
     const data = await api.getShares()
-    set({ outgoingShares: data.outgoing, incomingShares: data.incoming })
+    if (account === accountVersion) set({ outgoingShares: data.outgoing, incomingShares: data.incoming })
   },
 
   loadSharedCalendars: async (year?: number) => {
+    const account = accountVersion
     const y = year || get().selectedYear
     const data = await api.getSharedCalendars(y)
-    set({ sharedCalendars: data.calendars })
+    if (account === accountVersion) set({ sharedCalendars: data.calendars })
   },
 
   shareWith: async (userId: number) => {
@@ -519,8 +564,9 @@ export const useVacayStore = create<VacayState>((set, get) => ({
   },
 
   loadYearSettings: async () => {
+    const account = accountVersion
     const data = await api.getYearSettings()
-    set({ yearSettings: data.settings ?? DEFAULT_YEAR_SETTINGS })
+    if (account === accountVersion) set({ yearSettings: data.settings ?? DEFAULT_YEAR_SETTINGS })
   },
 
   updateYearSettings: async (data: VacayYearSettingsRequest) => {
@@ -535,24 +581,45 @@ export const useVacayStore = create<VacayState>((set, get) => ({
   },
 
   loadAll: async (preferredYear?: number) => {
+    const started = get()
+    const request = ++loadVersion
+    const yearRequest = yearLoadVersion
     set({ loading: true })
     let year: number
     try {
-      // The leave-year window decides which period is current, so it is resolved
-      // before the year list picks a default (#737).
-      await Promise.all([get().loadPlan(), get().loadYearSettings(), get().loadShares()])
-      await get().loadYears(preferredYear)
-      year = get().selectedYear
-      await Promise.all([
-        get().loadEntries(year),
-        get().loadStats(year),
-        get().loadSharedCalendars(year),
+      const [plan, settings, shares] = await Promise.all([
+        api.getPlan(), api.getYearSettings(), api.getShares(),
       ])
+      if (request !== loadVersion) return
+      const { years } = await api.getYears()
+      const yearSettings = settings.settings ?? DEFAULT_YEAR_SETTINGS
+      year = chooseYear(years, yearSettings, started, preferredYear)
+      const calendar = await readCalendarYear(year)
+      if (request !== loadVersion || yearRequest !== yearLoadVersion) return
+      const current = get()
+      if (started.loadedYear !== null && calendarSnapshotKeys.some(key => started[key] !== current[key])) return
+      set({
+        ...planState(plan),
+        ...calendar,
+        yearSettings,
+        years,
+        selectedYear: year,
+        incomingShares: shares.incoming,
+        outgoingShares: shares.outgoing,
+      })
     } finally {
-      set({ loading: false })
+      if (request === loadVersion) set({ loading: false })
     }
     // External holiday providers can take several seconds. The calendar can
     // render its own entries and totals while the holiday markers load.
     await get().loadHolidays(year)
   },
 }))
+
+useAuthStore.subscribe((current, previous) => {
+  if (current.user?.id !== previous.user?.id || (previous.isAuthenticated && !current.isAuthenticated)) {
+    accountVersion++
+    loadVersion++
+    useVacayStore.setState(useVacayStore.getInitialState(), true)
+  }
+})

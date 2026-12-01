@@ -22,7 +22,7 @@ function linkedYear(value: string | null): number | undefined {
 
 const VACAY_RELOADS: Record<string, readonly VacayReload[]> = {
   'vacay:update': ['plan'],
-  'vacay:settings': ['plan', 'all'],
+  'vacay:settings': ['all'],
   'vacay:invite': ['all'],
   'vacay:accepted': ['all'],
   'vacay:declined': ['all'],
@@ -40,8 +40,8 @@ const VACAY_RELOADS: Record<string, readonly VacayReload[]> = {
  * VacayPage stays a wiring container around its sidebar/calendar JSX.
  * Behaviour is identical to the previous in-component logic.
  */
-export function useVacay() {
-  const { years, selectedYear, setSelectedYear, addYear, removeYear, loadAll, loadPlan, loadEntries, loadStats, loadHolidays, loadShares, loadSharedCalendars, loading, incomingInvites, acceptInvite, declineInvite, plan, sharedCalendars } = useVacayStore()
+export function useVacay({ keepVisibleDuringRefresh = false } = {}) {
+  const { years, selectedYear, setSelectedYear, addYear, removeYear, loadAll, loadPlan, loadEntries, loadStats, loadCalendarYear, loadShares, loadSharedCalendars, loading, loadedYear, incomingInvites, acceptInvite, declineInvite, plan, sharedCalendars } = useVacayStore()
   const [showSettings, setShowSettings] = useState<boolean>(false)
   const [deleteYear, setDeleteYear] = useState<number | null>(null)
   const [showMobileSidebar, setShowMobileSidebar] = useState<boolean>(false)
@@ -50,8 +50,10 @@ export function useVacay() {
   const [searchParams] = useSearchParams()
   // Read once: the first load opens the linked year when the plan has it, later reloads keep the viewer's.
   const [preferredYear] = useState(() => linkedYear(searchParams.get('year')))
+  const lastYear = useRef(selectedYear)
+  const reportLoadError = (err: unknown) => toast.error(getApiErrorMessage(err, t('common.error')))
 
-  useEffect(() => { loadAll(preferredYear) }, [])
+  useEffect(() => { void loadAll(preferredYear).catch(reportLoadError) }, [])
 
   // Live sync via WebSocket. An agent marking days one by one over MCP sends one
   // event per day, so the reads wait until the events stop (or two seconds pass)
@@ -64,13 +66,16 @@ export function useVacay() {
   const flushReloads = useEffectEvent(() => {
     const due = pendingReloads.current
     pendingReloads.current = new Set()
+    if (due.has('all')) {
+      void loadAll().catch(reportLoadError)
+      return
+    }
     const year = selectedYear
     if (due.has('plan')) {
       loadPlan()
       loadEntries(year)
       loadStats(year)
     }
-    if (due.has('all')) loadAll()
     if (due.has('shares')) {
       loadShares()
       loadSharedCalendars(year)
@@ -101,12 +106,10 @@ export function useVacay() {
     }
   }, [])
   useEffect(() => {
-    // loadAll already fetches the year it selects on mount or after a refresh.
-    if (selectedYear && !useVacayStore.getState().loading) {
-      loadEntries(selectedYear)
-      loadStats(selectedYear)
-      loadHolidays(selectedYear)
-      loadSharedCalendars(selectedYear)
+    if (lastYear.current === selectedYear) return
+    lastYear.current = selectedYear
+    if (selectedYear !== useVacayStore.getState().loadedYear) {
+      void loadCalendarYear(selectedYear).catch(reportLoadError)
     }
   }, [selectedYear])
 
@@ -131,7 +134,9 @@ export function useVacay() {
   }
 
   return {
-    years, selectedYear, setSelectedYear, removeYear: removeYearReported, loading,
+    years, selectedYear, setSelectedYear, removeYear: removeYearReported,
+    loading: loading && !(keepVisibleDuringRefresh && loadedYear === selectedYear &&
+      (preferredYear === undefined || preferredYear === selectedYear || !years.includes(preferredYear))),
     incomingInvites, acceptInvite, declineInvite, plan, sharedCalendars,
     showSettings, setShowSettings, deleteYear, setDeleteYear,
     showMobileSidebar, setShowMobileSidebar,

@@ -368,6 +368,59 @@ describe('vacayStore holiday markers', () => {
 });
 
 describe('vacayStore year selection', () => {
+  it('does not overwrite a calendar edit made during a refresh', async () => {
+    await useVacayStore.getState().loadAll();
+    let releaseEntries!: () => void;
+    const response = new Promise<void>(resolve => { releaseEntries = resolve; });
+    const requestStarted = vi.fn();
+    server.use(http.get('/api/addons/vacay/entries/:year', async () => {
+      requestStarted();
+      await response;
+      return HttpResponse.json({ entries: [], companyHolidays: [] });
+    }));
+
+    const refresh = useVacayStore.getState().loadAll();
+    const edit = { date: '2025-06-25', user_id: 1 };
+    try {
+      await vi.waitFor(() => expect(requestStarted).toHaveBeenCalledOnce());
+      useVacayStore.setState(state => ({ entries: [...state.entries, edit] }));
+    } finally {
+      releaseEntries();
+      await refresh;
+    }
+
+    expect(useVacayStore.getState().entries).toContainEqual(edit);
+    expect(useVacayStore.getState().loading).toBe(false);
+  });
+
+  it('clears the loaded calendar when signing out and ignores the old response', async () => {
+    useAuthStore.setState({ isAuthenticated: true });
+    await useVacayStore.getState().loadAll();
+    expect(useVacayStore.getState().loadedYear).not.toBeNull();
+    let releasePlan!: () => void;
+    const response = new Promise<void>(resolve => { releasePlan = resolve; });
+    const requestStarted = vi.fn();
+    server.use(http.get('/api/addons/vacay/plan', async () => {
+      requestStarted();
+      await response;
+      return HttpResponse.json({
+        plan: buildPlan(), users: [], pendingInvites: [], incomingInvites: [], isOwner: true, isFused: false,
+      });
+    }));
+
+    const refresh = useVacayStore.getState().loadAll();
+    try {
+      await vi.waitFor(() => expect(requestStarted).toHaveBeenCalledOnce());
+      useAuthStore.setState({ isAuthenticated: false });
+      expect(useVacayStore.getState().loadedYear).toBeNull();
+    } finally {
+      releasePlan();
+      await refresh;
+    }
+    expect(useVacayStore.getState().plan).toBeNull();
+    expect(useVacayStore.getState().entries).toEqual([]);
+  });
+
   it('shows the calendar while public holidays are still loading', async () => {
     const year = new Date().getFullYear();
     let releaseHolidays!: () => void;

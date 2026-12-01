@@ -1,11 +1,14 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import React from 'react';
+import { renderHook } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
 import { render, screen, waitFor, fireEvent } from '../../tests/helpers/render';
 import { resetAllStores, seedStore } from '../../tests/helpers/store';
 import { buildUser } from '../../tests/helpers/factories';
 import { useAuthStore } from '../store/authStore';
 import { useVacayStore } from '../store/vacayStore';
 import VacayPage from './VacayPage';
+import { useVacay } from './vacay/useVacay';
 import * as websocket from '../api/websocket';
 
 vi.mock('../components/Vacay/VacayCalendar', () => ({
@@ -79,6 +82,20 @@ describe('VacayPage', () => {
     render(<VacayPage />);
     expect(document.querySelector('.animate-spin')).toBeInTheDocument();
     expect(screen.queryByTestId('vacay-calendar')).not.toBeInTheDocument();
+  });
+
+  it('keeps the loaded mobile calendar visible during a refresh', () => {
+    seedStore(useVacayStore, makeVacayState({ loading: true, loadedYear: 2025 }) as any);
+    const { result } = renderHook(() => useVacay({ keepVisibleDuringRefresh: true }), { wrapper: MemoryRouter });
+    expect(result.current.loading).toBe(false);
+  });
+
+  it('waits for the requested year when a mobile link opens a different year', () => {
+    seedStore(useVacayStore, makeVacayState({ loading: true, loadedYear: 2025, years: [2025, 2026] }) as any);
+    const { result } = renderHook(() => useVacay({ keepVisibleDuringRefresh: true }), {
+      wrapper: ({ children }) => <MemoryRouter initialEntries={['/vacay?year=2026']}>{children}</MemoryRouter>,
+    });
+    expect(result.current.loading).toBe(true);
   });
 
   // FE-PAGE-VACAY-002
@@ -224,7 +241,7 @@ describe('VacayPage', () => {
     await vi.waitFor(() => expect(mockLoadStats).toHaveBeenCalledWith(2025));
   });
 
-  // FE-PAGE-VACAY-014: WebSocket vacay:settings also calls loadAll
+  // FE-PAGE-VACAY-014: WebSocket vacay:settings reloads the entire calendar.
   it('handles vacay:settings WebSocket message', async () => {
     const mockLoadAll = vi.fn().mockResolvedValue(undefined);
     const mockLoadPlan = vi.fn().mockResolvedValue(undefined);
@@ -236,7 +253,7 @@ describe('VacayPage', () => {
     mockLoadAll.mockClear();
     handler({ type: 'vacay:settings' });
     await vi.waitFor(() => expect(mockLoadAll).toHaveBeenCalled());
-    await vi.waitFor(() => expect(mockLoadPlan).toHaveBeenCalled());
+    expect(mockLoadPlan).not.toHaveBeenCalled();
   });
 
   // FE-PAGE-VACAY-015: WebSocket vacay:invite calls loadAll
@@ -396,7 +413,7 @@ describe('VacayPage', () => {
     await vi.waitFor(() => expect(mockLoadSharedCalendars).toHaveBeenCalledWith(2025));
   });
 
-  it('FE-BCAST-020: a burst of vacay events reads each part once, after it settles', () => {
+  it('FE-BCAST-020: a full reload covers other events in the same burst', () => {
     const mockLoadPlan = vi.fn().mockResolvedValue(undefined);
     const mockLoadAll = vi.fn().mockResolvedValue(undefined);
     const mockLoadShares = vi.fn().mockResolvedValue(undefined);
@@ -415,9 +432,9 @@ describe('VacayPage', () => {
       handler({ type: 'vacay:invite' });
       expect(mockLoadPlan).not.toHaveBeenCalled();
       vi.advanceTimersByTime(400);
-      expect(mockLoadPlan).toHaveBeenCalledTimes(1);
+      expect(mockLoadPlan).not.toHaveBeenCalled();
       expect(mockLoadAll).toHaveBeenCalledTimes(1);
-      expect(mockLoadShares).toHaveBeenCalledTimes(1);
+      expect(mockLoadShares).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
     }

@@ -34,7 +34,7 @@ export function useMVacay() {
     years, selectedYear, setSelectedYear, loading,
     incomingInvites, acceptInvite, declineInvite, plan,
     handleAddNextYear, handleAddPrevYear,
-  } = useVacay()
+  } = useVacay({ keepVisibleDuringRefresh: true })
   const {
     stats, users, holidays,
     selectedUserId, setSelectedUserId, isFused,
