@@ -412,8 +412,8 @@ export const useVacayStore = create<VacayState>((set, get) => ({
   },
 
   loadHolidays: async (year?: number) => {
-    const y = year || get().selectedYear
-    const plan = get().plan
+    const { selectedYear, plan, yearSettings: settings } = get()
+    const y = year || selectedYear
     const calendars = plan?.holiday_calendars ?? []
     const enabledCalendars = calendars.filter(cal =>
       (cal.type === 'school_holiday' && plan?.school_holidays_enabled) ||
@@ -424,7 +424,6 @@ export const useVacayStore = create<VacayState>((set, get) => ({
       return
     }
     const map: HolidaysMap = {}
-    const settings = get().yearSettings
     // A shifted leave year (#737) spans two calendar years and the holiday APIs are
     // per calendar year, so each one the window touches is fetched and the result
     // clipped back to what the grid actually renders.
@@ -457,7 +456,10 @@ export const useVacayStore = create<VacayState>((set, get) => ({
         } catch { /* API error, skip */ }
       }
     }
-    set({ holidays: map })
+    const current = get()
+    if (current.selectedYear === selectedYear && current.plan === plan && current.yearSettings === settings) {
+      set({ holidays: map })
+    }
   },
 
   addHolidayCalendar: async (data) => {
@@ -534,20 +536,23 @@ export const useVacayStore = create<VacayState>((set, get) => ({
 
   loadAll: async (preferredYear?: number) => {
     set({ loading: true })
+    let year: number
     try {
-      await get().loadPlan()
       // The leave-year window decides which period is current, so it is resolved
       // before the year list picks a default (#737).
-      await get().loadYearSettings()
+      await Promise.all([get().loadPlan(), get().loadYearSettings(), get().loadShares()])
       await get().loadYears(preferredYear)
-      const year = get().selectedYear
-      await get().loadEntries(year)
-      await get().loadStats(year)
-      await get().loadHolidays(year)
-      await get().loadShares()
-      await get().loadSharedCalendars(year)
+      year = get().selectedYear
+      await Promise.all([
+        get().loadEntries(year),
+        get().loadStats(year),
+        get().loadSharedCalendars(year),
+      ])
     } finally {
       set({ loading: false })
     }
+    // External holiday providers can take several seconds. The calendar can
+    // render its own entries and totals while the holiday markers load.
+    await get().loadHolidays(year)
   },
 }))

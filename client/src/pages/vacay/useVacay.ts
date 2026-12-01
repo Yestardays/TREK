@@ -101,7 +101,13 @@ export function useVacay() {
     }
   }, [])
   useEffect(() => {
-    if (selectedYear) { loadEntries(selectedYear); loadStats(selectedYear); loadHolidays(selectedYear); loadSharedCalendars(selectedYear) }
+    // loadAll already fetches the year it selects on mount or after a refresh.
+    if (selectedYear && !useVacayStore.getState().loading) {
+      loadEntries(selectedYear)
+      loadStats(selectedYear)
+      loadHolidays(selectedYear)
+      loadSharedCalendars(selectedYear)
+    }
   }, [selectedYear])
 
   // The confirm closes as it is answered, so a removal that fails says so here.

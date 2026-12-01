@@ -368,6 +368,41 @@ describe('vacayStore holiday markers', () => {
 });
 
 describe('vacayStore year selection', () => {
+  it('shows the calendar while public holidays are still loading', async () => {
+    const year = new Date().getFullYear();
+    let releaseHolidays!: () => void;
+    const holidayResponse = new Promise<void>(resolve => { releaseHolidays = resolve; });
+    const startsHolidays = vi.fn();
+    server.use(
+      http.get('/api/addons/vacay/plan', () => HttpResponse.json({
+        plan: buildPlan({
+          holiday_calendars: [{ id: 1, plan_id: 1, region: 'US', color: '#3b82f6', label: 'US', sort_order: 0 }],
+        }),
+        users: [], pendingInvites: [], incomingInvites: [], isOwner: true, isFused: false,
+      })),
+      http.get('/api/addons/vacay/years', () => HttpResponse.json({ years: [year] })),
+      http.get('/api/addons/vacay/holidays/:year/:country', async () => {
+        startsHolidays();
+        await holidayResponse;
+        return HttpResponse.json([{ date: `${year}-01-01`, name: 'New Year', global: true }]);
+      }),
+    );
+
+    const load = useVacayStore.getState().loadAll();
+    try {
+      await vi.waitFor(() => {
+        expect(startsHolidays).toHaveBeenCalledOnce();
+        expect(useVacayStore.getState().entries).not.toHaveLength(0);
+        expect(useVacayStore.getState().loading).toBe(false);
+      });
+      expect(markersOn(`${year}-01-01`)).toHaveLength(0);
+    } finally {
+      releaseHolidays();
+      await load;
+    }
+    expect(markersOn(`${year}-01-01`)).toHaveLength(1);
+  });
+
   it('FE-STORE-VCY-019: the first load opens on the current period, not on the highest year', async () => {
     const current = new Date().getFullYear();
     server.use(http.get('/api/addons/vacay/years', () =>
